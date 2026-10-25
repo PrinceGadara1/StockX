@@ -1,0 +1,6 @@
+pandas>=2.0.0
+numpy>=1.24.0
+yfinance>=0.2.40
+pytz>=2024.1
+python-dotenv>=1.0.0
+feedparser>=6.0.0

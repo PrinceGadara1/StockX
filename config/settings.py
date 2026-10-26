@@ -6,6 +6,11 @@ pipeline. Every other script imports from here instead of hardcoding values.
 """
 
 from pathlib import Path
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()  # no-op if .env is absent; harmless in production
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -128,4 +133,46 @@ COMPANY_NAME_TO_TICKER = {
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
-LOG_LEVEL = "INFO"
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+
+# ---------------------------------------------------------------------------
+# Step 1.3 — Database connections
+#
+# Read from environment variables; local-dev defaults match .env.example so
+# `docker compose up` works out of the box without touching any source file.
+# ---------------------------------------------------------------------------
+
+# PostgreSQL / TimescaleDB
+POSTGRES_HOST     = os.getenv("POSTGRES_HOST", "localhost")
+POSTGRES_PORT     = int(os.getenv("POSTGRES_PORT", "5432"))
+POSTGRES_DB       = os.getenv("POSTGRES_DB", "stockx")
+POSTGRES_USER     = os.getenv("POSTGRES_USER", "stockx_user")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "changeme")
+
+# MongoDB
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://stockx_user:changeme@localhost:27017")
+MONGO_DB  = os.getenv("MONGO_DB", "stockx")
+
+# Redis
+REDIS_HOST     = os.getenv("REDIS_HOST", "localhost")
+REDIS_PORT     = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_DB       = int(os.getenv("REDIS_DB", "0"))
+REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "changeme")
+
+# Cache TTLs (seconds) — used by RedisStore
+PRICE_TTL_SECONDS = int(os.getenv("PRICE_TTL_SECONDS", "60"))
+INDEX_TTL_SECONDS = int(os.getenv("INDEX_TTL_SECONDS", "30"))
+
+
+def get_sqlalchemy_url() -> str:
+    """
+    Build a SQLAlchemy database URL from the individual settings above.
+
+    Returns a postgresql+psycopg2:// URL so callers never have to
+    construct connection strings themselves — changing any credential
+    only requires editing .env, not hunting through source files.
+    """
+    return (
+        f"postgresql+psycopg2://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
+        f"@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}"
+    )

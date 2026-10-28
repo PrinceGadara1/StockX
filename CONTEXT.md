@@ -30,8 +30,8 @@ SQLAlchemy (connection pool) is the Python interface to TimescaleDB. Alembic han
 ## Progress checklist
 - [x] S0 — docker-compose.yml + .env.example + settings.py + requirements.txt updated; CONTEXT.md created
 - [x] S1 — src/database/postgres.py (SQLAlchemy engine + QueuePool + connection_scope + check_connection)
-- [ ] S2 — Migration: CREATE TABLE ohlcv + SELECT create_hypertable(...)
-- [ ] S3 — Migration: CREATE TABLE fundamentals
+- [x] S2 — Migration: CREATE TABLE ohlcv + SELECT create_hypertable(...)
+- [x] S3 — Migration: CREATE TABLE fundamentals
 - [ ] S4 — Migration: CREATE TABLE technical_indicators
 - [ ] S5 — `src/storage/timescale.py`: TimescaleStore — insert_ohlcv(), get_ohlcv()
 - [ ] S6 — `src/storage/mongo_store.py`: MongoStore — insert_news(), get_news_by_ticker()

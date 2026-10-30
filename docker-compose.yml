@@ -5,7 +5,7 @@
 # on Fedora does not need any :z/:Z relabelling hacks.
 # All credentials are read from .env (copy .env.example → .env first).
 
-version: "3.9"
+#version: "3.9"
 
 services:
 
@@ -14,7 +14,7 @@ services:
     container_name: stockx_timescale
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "5433:5432"
     environment:
       POSTGRES_DB:       ${POSTGRES_DB}
       POSTGRES_USER:     ${POSTGRES_USER}
@@ -32,7 +32,7 @@ services:
     container_name: stockx_mongo
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      - "27018:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}

@@ -2,10 +2,14 @@
 main.py
 
 Orchestrates the full Step 1.1 pipeline: download -> compute -> summarize.
+Also exposes two database sub-commands:
 
-Run:
-    python main.py
+    python main.py              — run the default download + compute pipeline
+    python main.py load-db      — bulk-load raw CSVs + news snapshot into DB
+    python main.py init-db      — ensure MongoDB indexes exist (safe to re-run)
 """
+
+import sys
 
 from src.data_ingestion.download_nifty50 import download_all
 from src.analytics.compute_indicators import run as compute_indicators_run
@@ -13,8 +17,13 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Default locations — kept in sync with config/settings.py path conventions.
+_RAW_CSV_DIR   = "data/raw"
+_SNAPSHOT_DIR  = "data/snapshots"
 
-def main():
+
+def cmd_default():
+    """Download OHLCV data from yfinance and compute technical indicators."""
     logger.info("########## NIFTY 50 Data Explorer — Step 1.1 ##########")
 
     logger.info("Stage 1/2: downloading raw OHLCV data...")
@@ -31,6 +40,71 @@ def main():
     compute_indicators_run()
 
     logger.info("########## Pipeline finished ##########")
+
+
+def cmd_load_db():
+    """Bulk-load raw OHLCV CSVs and news snapshots into TimescaleDB and MongoDB."""
+    import glob
+    from pathlib import Path
+
+    from src.data_ingestion.load_to_db import load_ohlcv_from_csv_dir, load_news_from_snapshot
+
+    logger.info("########## load-db: bulk-loading disk data into databases ##########")
+
+    # --- Stage 1: OHLCV CSVs → TimescaleDB ---
+    logger.info("Stage 1/2: loading OHLCV CSVs from %s ...", _RAW_CSV_DIR)
+    per_symbol = load_ohlcv_from_csv_dir(_RAW_CSV_DIR)
+    total_inserted = sum(per_symbol.values())
+    logger.info(
+        "Stage 1/2 complete: %d symbols, %d new rows inserted into ohlcv",
+        len(per_symbol),
+        total_inserted,
+    )
+
+    # --- Stage 2: news snapshots → MongoDB ---
+    logger.info("Stage 2/2: loading news snapshots from %s ...", _SNAPSHOT_DIR)
+    snapshot_files = sorted(Path(_SNAPSHOT_DIR).glob("*.json"))
+    if not snapshot_files:
+        logger.warning("No snapshot JSON files found in %s — skipping news load", _SNAPSHOT_DIR)
+    else:
+        total_news = 0
+        for snap_file in snapshot_files:
+            n = load_news_from_snapshot(snap_file)
+            total_news += n
+        logger.info("Stage 2/2 complete: %d new news articles inserted", total_news)
+
+    logger.info("########## load-db finished ##########")
+
+
+def cmd_init_db():
+    """Ensure all required MongoDB indexes exist (idempotent)."""
+    from src.data_ingestion.load_to_db import init_mongo_indexes
+
+    logger.info("########## init-db: ensuring database indexes ##########")
+    init_mongo_indexes()
+    logger.info("########## init-db finished ##########")
+
+
+_COMMANDS = {
+    "load-db": cmd_load_db,
+    "init-db": cmd_init_db,
+}
+
+
+def main():
+    if len(sys.argv) > 1:
+        cmd_name = sys.argv[1]
+        if cmd_name in _COMMANDS:
+            _COMMANDS[cmd_name]()
+        else:
+            logger.error(
+                "Unknown command '%s'. Available: %s",
+                cmd_name,
+                ", ".join(_COMMANDS),
+            )
+            sys.exit(1)
+    else:
+        cmd_default()
 
 
 if __name__ == "__main__":

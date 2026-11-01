@@ -32,10 +32,10 @@ SQLAlchemy (connection pool) is the Python interface to TimescaleDB. Alembic han
 - [x] S1 — src/database/postgres.py (SQLAlchemy engine + QueuePool + connection_scope + check_connection)
 - [x] S2 — Migration: CREATE TABLE ohlcv + SELECT create_hypertable(...)
 - [x] S3 — Migration: CREATE TABLE fundamentals
-- [ ] S4 — Migration: CREATE TABLE technical_indicators
-- [ ] S5 — `src/storage/timescale.py`: TimescaleStore — insert_ohlcv(), get_ohlcv()
-- [ ] S6 — `src/storage/mongo_store.py`: MongoStore — insert_news(), get_news_by_ticker()
-- [ ] S7 — `src/storage/redis_store.py`: RedisStore — set_price(), get_price(), set_index(), get_index()
-- [ ] S8 — `src/storage/datastore.py`: DataStore facade — wraps all three stores, single import
+- [x] S4 — Migration: CREATE TABLE technical_indicators
+- [x] S5 — `src/storage/timescale.py`: TimescaleStore — insert_ohlcv(), get_ohlcv()
+- [x] S6 — `src/database/data_store.py`: DataStore facade over TimescaleDB, MongoStore, and RedisCache
+- [x] S7 — `tests/test_database_stores.py`: unit tests (mongomock + fakeredis) + integration tests (@pytest.mark.integration, auto-skipped); pytest.ini registers the marker
+- [x] S8 — `src/data_ingestion/load_to_db.py`: load_ohlcv_from_csv_dir(), load_news_from_snapshot(), init_mongo_indexes(); `python main.py load-db` / `init-db`; after first load call CALL refresh_continuous_aggregate('ohlcv_weekly', NULL, NULL) in autocommit
 - [ ] S9 — Tests: test_timescale.py, test_mongo_store.py, test_redis_store.py (offline, use mongomock/fakeredis)
 - [ ] S10 — Benchmark get_ohlcv() (DB) vs CSV read; document results in CONTEXT.md

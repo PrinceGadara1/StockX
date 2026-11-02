@@ -37,5 +37,19 @@ SQLAlchemy (connection pool) is the Python interface to TimescaleDB. Alembic han
 - [x] S6 — `src/database/data_store.py`: DataStore facade over TimescaleDB, MongoStore, and RedisCache
 - [x] S7 — `tests/test_database_stores.py`: unit tests (mongomock + fakeredis) + integration tests (@pytest.mark.integration, auto-skipped); pytest.ini registers the marker
 - [x] S8 — `src/data_ingestion/load_to_db.py`: load_ohlcv_from_csv_dir(), load_news_from_snapshot(), init_mongo_indexes(); `python main.py load-db` / `init-db`; after first load call CALL refresh_continuous_aggregate('ohlcv_weekly', NULL, NULL) in autocommit
-- [ ] S9 — Tests: test_timescale.py, test_mongo_store.py, test_redis_store.py (offline, use mongomock/fakeredis)
+- [x] S9 — `src/data_ingestion/fetch_fundamentals.py`: yfinance .info fetch for trailingPE/priceToBook/marketCap/returnOnEquity/debtToEquity; tolerates missing keys (NULL); 1.2 s sleep between calls; `python main.py load-fundamentals`. `sql/mastery_query.sql`: CTE + window-function screener — latest close within 5 % of 52-week low AND pe_ratio < 15, pe_ratio NULL rows excluded.
 - [ ] S10 — Benchmark get_ohlcv() (DB) vs CSV read; document results in CONTEXT.md
+
+## What to understand — CTE + window function vs Python loop
+- A Python loop issues one SQL round-trip per symbol; for 48 symbols that is 48× network latency.
+- A window function (MIN/MAX OVER PARTITION BY symbol ... RANGE ...) computes the 52-week stats
+  for every symbol in a single sequential scan — TimescaleDB only reads the relevant recent chunks.
+- The database engine can pipeline the window aggregate and the final WHERE filter without
+  materialising all intermediate rows, making the plan cheaper in both I/O and CPU.
+- PostgreSQL inlines non-recursive CTEs by default (since v12), so each CTE step is readable
+  and independently testable with no performance penalty vs writing it as one long query.
+- ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY timestamp DESC) isolates the latest bar per
+  symbol without a correlated sub-query or a separate GROUP BY pass.
+- NULL pe_ratio rows are excluded implicitly by the `AND f.pe_ratio IS NOT NULL` predicate
+  rather than in application code, keeping filtering logic co-located with the query.
+- Rule of thumb: push aggregation and filtering into the DB; pull only the final result set.

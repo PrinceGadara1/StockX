@@ -2,11 +2,12 @@
 main.py
 
 Orchestrates the full Step 1.1 pipeline: download -> compute -> summarize.
-Also exposes two database sub-commands:
+Also exposes three database sub-commands:
 
-    python main.py              — run the default download + compute pipeline
-    python main.py load-db      — bulk-load raw CSVs + news snapshot into DB
-    python main.py init-db      — ensure MongoDB indexes exist (safe to re-run)
+    python main.py                   — run the default download + compute pipeline
+    python main.py load-db           — bulk-load raw CSVs + news snapshot into DB
+    python main.py init-db           — ensure MongoDB indexes exist (safe to re-run)
+    python main.py load-fundamentals — fetch yfinance fundamentals for NIFTY 50 and upsert
 """
 
 import sys
@@ -85,9 +86,19 @@ def cmd_init_db():
     logger.info("########## init-db finished ##########")
 
 
+def cmd_load_fundamentals():
+    """Fetch yfinance fundamental metrics for all NIFTY 50 tickers and upsert into DB."""
+    from src.data_ingestion.fetch_fundamentals import fetch_and_store_fundamentals
+
+    logger.info("########## load-fundamentals: fetching fundamental metrics ##########")
+    upserted = fetch_and_store_fundamentals()
+    logger.info("########## load-fundamentals finished — %d rows upserted ##########", upserted)
+
+
 _COMMANDS = {
-    "load-db": cmd_load_db,
-    "init-db": cmd_init_db,
+    "load-db":           cmd_load_db,
+    "init-db":           cmd_init_db,
+    "load-fundamentals": cmd_load_fundamentals,
 }
 
 

@@ -2,12 +2,15 @@
 main.py
 
 Orchestrates the full Step 1.1 pipeline: download -> compute -> summarize.
-Also exposes three database sub-commands:
+Also exposes database and pipeline sub-commands:
 
     python main.py                   — run the default download + compute pipeline
     python main.py load-db           — bulk-load raw CSVs + news snapshot into DB
     python main.py init-db           — ensure MongoDB indexes exist (safe to re-run)
     python main.py load-fundamentals — fetch yfinance fundamentals for NIFTY 50 and upsert
+    python main.py run-pipeline      — execute all pipeline stages once (Step 1.4)
+    python main.py start-scheduler   — run the cron scheduler in the foreground (Step 1.4)
+    python main.py start-scheduler --once — run pipeline once then exit (Step 1.4)
 """
 
 import sys
@@ -95,10 +98,45 @@ def cmd_load_fundamentals():
     logger.info("########## load-fundamentals finished — %d rows upserted ##########", upserted)
 
 
+def cmd_run_pipeline():
+    """
+    Step 1.4: execute all pipeline stages once and exit.
+
+    Useful for manual runs or one-off cron invocations outside APScheduler.
+    Example crontab line (runs at 06:30 IST every weekday):
+        30 1 * * 1-5  /path/to/.venv/bin/python /path/to/main.py run-pipeline
+    """
+    from src.pipeline.pipeline_runner import run_full_pipeline
+
+    logger.info("########## run-pipeline: single pipeline execution ##########")
+    summary = run_full_pipeline()
+    errors = [k for k, v in summary.items() if isinstance(v, str) and v.startswith("ERROR")]
+    if errors:
+        logger.error("Pipeline finished with errors in stages: %s", errors)
+    else:
+        logger.info("########## run-pipeline finished — all stages OK ##########")
+
+
+def cmd_start_scheduler():
+    """
+    Step 1.4: start the APScheduler cron daemon.  Runs in the foreground.
+    Pass --once to execute immediately and exit (useful for testing the
+    scheduler wiring without waiting for the cron trigger).
+    """
+    import sys
+    from src.pipeline.scheduler import start
+
+    run_once = "--once" in sys.argv
+    logger.info("########## start-scheduler (run_once=%s) ##########", run_once)
+    start(run_once=run_once)
+
+
 _COMMANDS = {
     "load-db":           cmd_load_db,
     "init-db":           cmd_init_db,
     "load-fundamentals": cmd_load_fundamentals,
+    "run-pipeline":      cmd_run_pipeline,
+    "start-scheduler":   cmd_start_scheduler,
 }
 
 

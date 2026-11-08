@@ -7,15 +7,19 @@ pipeline. Every other script imports from here instead of hardcoding values.
 
 from pathlib import Path
 import os
+from typing import Iterable
 
 from dotenv import load_dotenv
-
-load_dotenv()  # no-op if .env is absent; harmless in production
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Load environment variables from .env if present.
+# override=False guarantees that real environment variables set in the shell
+# or deployment environment always take precedence over values defined in .env.
+load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -136,21 +140,23 @@ COMPANY_NAME_TO_TICKER = {
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # ---------------------------------------------------------------------------
-# Step 1.3 — Database connections
+# Step 1.3 & 1.4 — Database connections & Secrets
 #
-# Read from environment variables; local-dev defaults match .env.example so
-# `docker compose up` works out of the box without touching any source file.
+# Read from environment variables. Host defaults match docker-compose host
+# port mappings (PostgreSQL/TimescaleDB on 5433, MongoDB on 27018, Redis on 6379).
+# Inside containers, override via env vars (e.g. POSTGRES_HOST=timescaledb,
+# POSTGRES_PORT=5432, MONGO_URI=mongodb://...mongo:27017, REDIS_HOST=redis).
 # ---------------------------------------------------------------------------
 
 # PostgreSQL / TimescaleDB
 POSTGRES_HOST     = os.getenv("POSTGRES_HOST", "localhost")
-POSTGRES_PORT     = int(os.getenv("POSTGRES_PORT", "5432"))
+POSTGRES_PORT     = int(os.getenv("POSTGRES_PORT", "5433"))
 POSTGRES_DB       = os.getenv("POSTGRES_DB", "stockx")
 POSTGRES_USER     = os.getenv("POSTGRES_USER", "stockx_user")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "changeme")
 
 # MongoDB
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://stockx_user:changeme@localhost:27017")
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://stockx_user:changeme@localhost:27018")
 MONGO_DB  = os.getenv("MONGO_DB", "stockx")
 
 # Redis
@@ -162,6 +168,68 @@ REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "changeme")
 # Cache TTLs (seconds) — used by RedisStore
 PRICE_TTL_SECONDS = int(os.getenv("PRICE_TTL_SECONDS", "60"))
 INDEX_TTL_SECONDS = int(os.getenv("INDEX_TTL_SECONDS", "30"))
+
+# ---------------------------------------------------------------------------
+# Notifications & Alerting Secrets (Telegram, SMTP Email, Console)
+# ---------------------------------------------------------------------------
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "")
+
+SMTP_HOST     = os.getenv("SMTP_HOST", "localhost")
+SMTP_PORT     = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER     = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_ALERT_TO = os.getenv("SMTP_ALERT_TO", "")
+
+_DEFAULT_ALERT_CHANNELS = "telegram,email,console"
+ALERT_CHANNELS: list[str] = [
+    ch.strip() for ch in os.getenv("ALERT_CHANNELS", _DEFAULT_ALERT_CHANNELS).split(",") if ch.strip()
+]
+
+
+def require_secrets(names: Iterable[str] | str) -> None:
+    """
+    Validate that required secret/environment variables are present and non-empty.
+
+    This helper is intentionally NOT called at import time so that development,
+    offline tests, and components not using alerts can load settings without
+    requiring production credentials. Call this explicitly inside components
+    that require specific secrets before using them.
+
+    Args:
+        names: List or iterable of environment variable names to validate.
+
+    Raises:
+        ValueError: If one or more variables are missing or empty, naming
+                    all missing variables in the error message.
+    """
+    if isinstance(names, str):
+        names = [names]
+
+    missing = [name for name in names if not os.getenv(name, "").strip()]
+    if missing:
+        raise ValueError(
+            f"Missing required secrets: {', '.join(missing)}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Step 1.4 — Automated Pipeline Scheduler
+#
+# SCHEDULER_CRON_EXPRESSION uses standard 5-field cron syntax (minute hour
+# day-of-month month day-of-week).  Default "30 6 * * 1-5" = 06:30 IST on
+# weekdays — before NSE opens at 09:15 so fresh data is ready for analysts.
+# Change only in .env; do not hardcode market timings in source files.
+#
+# PIPELINE_STAGES controls which stages run on each trigger.  Remove a name
+# to disable that stage without touching code.
+# ---------------------------------------------------------------------------
+SCHEDULER_CRON_EXPRESSION    = os.getenv("SCHEDULER_CRON", "30 6 * * 1-5")
+SCHEDULER_TIMEZONE           = os.getenv("SCHEDULER_TIMEZONE", "Asia/Kolkata")
+SCHEDULER_MISFIRE_GRACE_SECONDS = int(os.getenv("SCHEDULER_MISFIRE_GRACE", "3600"))
+
+_DEFAULT_STAGES = "download_ohlcv,compute_indicators,build_snapshot,load_to_db,fetch_fundamentals"
+PIPELINE_STAGES: list[str] = os.getenv("PIPELINE_STAGES", _DEFAULT_STAGES).split(",")
 
 
 def get_sqlalchemy_url() -> str:

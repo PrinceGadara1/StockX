@@ -9,9 +9,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Environment variables and secrets
+# Environment variables and secrets (never commit real credentials)
 .env
 .env.*
+.env.local
 !.env.example
 
 # Jupyter Notebook checkpoints

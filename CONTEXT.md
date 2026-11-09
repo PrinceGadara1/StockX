@@ -81,8 +81,8 @@ SQLAlchemy (connection pool) is the Python interface to TimescaleDB. Alembic han
 
 ## Progress checklist — Step 1.4 (Airflow pipeline; session IDs prefixed "1.4-")
 - [x] 1.4-S0 — python-dotenv + `.env`-driven settings (DB, secrets, alert channels); `.env.example`; `.env` git-ignored
-- [ ] 1.4-S1 — `src/quality/validators.py`: ValidationResult, DataQualityError, OHLCV / fundamentals / news checks; `python -m src.quality.validators`; tests/test_validators.py
-- [ ] 1.4-S2 — `src/alerts/notifier.py`: Telegram + email + console, never raises; `python -m src.alerts.notifier`; tests/test_notifier.py
+- [x] 1.4-S1 — `src/quality/validators.py`: ValidationResult, DataQualityError, OHLCV / fundamentals / news checks; `python -m src.quality.validators`; tests/test_validators.py
+- [x] 1.4-S2 — `src/alerts/notifier.py`: Telegram + email + console, never raises; `python -m src.alerts.notifier`; tests/test_notifier.py
 - [ ] 1.4-S3 — `src/analytics/indicators.py`: sma_20/50, rsi_14 (Wilder), macd, bollinger; compute_indicators(ohlcv_df, target_date); tests/test_indicators.py
 - [ ] 1.4-S4 — `src/pipeline/extract.py` + `config/nse_holidays.py`: fetch_ohlcv/fundamentals/news tasks -> validate -> stage parquet/json; is_trading_day(); tests/test_extract.py
 - [ ] 1.4-S5 — `src/pipeline/load.py`: compute_indicators_task, store_task (idempotent upserts), update_redis_task (EOD TTL); tests/test_load.py

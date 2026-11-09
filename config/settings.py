@@ -168,6 +168,12 @@ REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "changeme")
 # Cache TTLs (seconds) — used by RedisStore
 PRICE_TTL_SECONDS = int(os.getenv("PRICE_TTL_SECONDS", "60"))
 INDEX_TTL_SECONDS = int(os.getenv("INDEX_TTL_SECONDS", "30"))
+REDIS_EOD_TTL     = int(os.getenv("REDIS_EOD_TTL", str(18 * 3600)))  # 18 hours
+
+# ---------------------------------------------------------------------------
+# Data Quality & Validation (Step 1.4)
+# ---------------------------------------------------------------------------
+MIN_SYMBOL_COVERAGE = float(os.getenv("MIN_SYMBOL_COVERAGE", "0.9"))
 
 # ---------------------------------------------------------------------------
 # Notifications & Alerting Secrets (Telegram, SMTP Email, Console)

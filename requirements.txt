@@ -12,6 +12,9 @@ alembic
 pymongo
 redis
 
+# Step 1.4 — Parquet staging
+pyarrow
+
 # Step 1.4 — Automated pipeline scheduler
 apscheduler>=3.10,<4   # CronTrigger + BlockingScheduler; v4 has a different API
 

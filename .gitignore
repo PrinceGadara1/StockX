@@ -36,6 +36,7 @@ htmlcov/
 data/raw/*
 data/processed/*
 data/snapshots/*
+data/staging/*
 
 # Keep empty data directories in Git
 !data/raw/.gitkeep

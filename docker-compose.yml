@@ -1,11 +1,60 @@
 # docker-compose.yml
 #
 # Works with both `docker compose` (v2 plugin) and `podman-compose`.
-# Named volumes are used throughout — no bind mounts — so SELinux/podman
-# on Fedora does not need any :z/:Z relabelling hacks.
-# All credentials are read from .env (copy .env.example → .env first).
+# Named volumes are used for database/cache state, and bind mounts carry the
+# Fedora SELinux `:z` relabelling flag so Airflow containers can read/write
+# ./dags, ./src, ./config, ./data, and ./logs.
+# All credentials are read from .env (copy .env.example -> .env first).
 
-#version: "3.9"
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: docker/airflow/Dockerfile
+  image: stockx-airflow:3.2.2
+  env_file:
+    - .env
+  environment: &airflow-common-env
+    # Airflow 3.2.2 LocalExecutor + FAB AuthManager (no Celery)
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-db:5432/${AIRFLOW_DB_NAME:-airflow}
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Kolkata
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-api-server:8080/execution/"
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-stockx-airflow-jwt-secret}
+    AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW__API_AUTH__JWT_ISSUER:-airflow}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    PYTHONPATH: /opt/airflow
+    TZ: Asia/Kolkata
+    # Container networking: inside Docker, services resolve each other by
+    # Compose service name on INTERNAL ports (timescaledb:5432, mongo:27017,
+    # redis:6379). Host ports (5433, 27018) are for host-side tools only and
+    # are unreachable from inside another container.
+    TIMESCALE_HOST: timescaledb
+    TIMESCALE_PORT: "5432"
+    POSTGRES_HOST: timescaledb
+    POSTGRES_PORT: "5432"
+    MONGO_HOST: mongo
+    MONGO_PORT: "27017"
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+  volumes:
+    - ./dags:/opt/airflow/dags:z
+    - ./src:/opt/airflow/src:z
+    - ./config:/opt/airflow/config:z
+    - ./data:/opt/airflow/data:z
+    - ./logs:/opt/airflow/logs:z
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on: &airflow-common-depends-on
+    airflow-db:
+      condition: service_healthy
+    timescaledb:
+      condition: service_healthy
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
 
 services:
 
@@ -60,7 +109,98 @@ services:
       timeout: 5s
       retries: 5
 
+  airflow-db:
+    image: postgres:16
+    container_name: stockx_airflow_db
+    restart: unless-stopped
+    # Intentionally NO host port: Airflow metadata stays internal to the stack
+    # and is never mixed with TimescaleDB.
+    environment:
+      POSTGRES_USER:     ${AIRFLOW_DB_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      POSTGRES_DB:       ${AIRFLOW_DB_NAME:-airflow}
+    volumes:
+      - airflow_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AIRFLOW_DB_USER:-airflow} -d ${AIRFLOW_DB_NAME:-airflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: stockx_airflow_init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/{logs,dags,data}
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/{logs,dags,data}
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-changeme}
+    user: "0:0"
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-api-server:
+    <<: *airflow-common
+    container_name: stockx_airflow_api_server
+    command: api-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: stockx_airflow_scheduler
+    command: scheduler
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: stockx_airflow_dag_processor
+    command: dag-processor
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
 volumes:
   timescale_data:
   mongo_data:
   redis_data:
+  airflow_db_data:

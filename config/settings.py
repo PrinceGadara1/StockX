@@ -149,14 +149,41 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 # ---------------------------------------------------------------------------
 
 # PostgreSQL / TimescaleDB
-POSTGRES_HOST     = os.getenv("POSTGRES_HOST", "localhost")
-POSTGRES_PORT     = int(os.getenv("POSTGRES_PORT", "5433"))
+# Inside Docker containers, TIMESCALE_HOST=timescaledb and TIMESCALE_PORT=5432
+# override the host-side defaults (localhost:5433).
+TIMESCALE_HOST    = os.getenv("TIMESCALE_HOST") or os.getenv("POSTGRES_HOST", "localhost")
+TIMESCALE_PORT    = int(os.getenv("TIMESCALE_PORT") or os.getenv("POSTGRES_PORT", "5433"))
+POSTGRES_HOST     = TIMESCALE_HOST
+POSTGRES_PORT     = TIMESCALE_PORT
 POSTGRES_DB       = os.getenv("POSTGRES_DB", "stockx")
 POSTGRES_USER     = os.getenv("POSTGRES_USER", "stockx_user")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "changeme")
 
 # MongoDB
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://stockx_user:changeme@localhost:27018")
+# Inside Docker containers, MONGO_HOST=mongo and MONGO_PORT=27017 rewrite the
+# host:port in MONGO_URI so credentials from .env stay intact without hitting localhost:27018.
+MONGO_HOST = os.getenv("MONGO_HOST", "")
+MONGO_PORT = os.getenv("MONGO_PORT", "")
+_raw_mongo_uri = os.getenv("MONGO_URI", "mongodb://stockx_user:changeme@localhost:27018")
+if MONGO_HOST:
+    from urllib.parse import urlparse, urlunparse
+
+    _parsed_mongo = urlparse(_raw_mongo_uri)
+    _mongo_auth = (
+        f"{_parsed_mongo.username}:{_parsed_mongo.password}@"
+        if _parsed_mongo.username
+        else ""
+    )
+    _mongo_port = (
+        f":{MONGO_PORT}"
+        if MONGO_PORT
+        else (f":{_parsed_mongo.port}" if _parsed_mongo.port else "")
+    )
+    MONGO_URI = urlunparse(
+        _parsed_mongo._replace(netloc=f"{_mongo_auth}{MONGO_HOST}{_mongo_port}")
+    )
+else:
+    MONGO_URI = _raw_mongo_uri
 MONGO_DB  = os.getenv("MONGO_DB", "stockx")
 
 # Redis
@@ -165,7 +192,9 @@ REDIS_PORT     = int(os.getenv("REDIS_PORT", "6379"))
 REDIS_DB       = int(os.getenv("REDIS_DB", "0"))
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "changeme")
 
-# Cache TTLs (seconds) — used by RedisStore
+# Cache TTLs (seconds) — used by RedisCache
+# The roadmap's 60s/30s TTLs would expire right after market close and are kept
+# for the live DAG (nse_live_quotes). The end-of-day DAG uses REDIS_EOD_TTL (18h).
 PRICE_TTL_SECONDS = int(os.getenv("PRICE_TTL_SECONDS", "60"))
 INDEX_TTL_SECONDS = int(os.getenv("INDEX_TTL_SECONDS", "30"))
 REDIS_EOD_TTL     = int(os.getenv("REDIS_EOD_TTL", str(18 * 3600)))  # 18 hours

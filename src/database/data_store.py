@@ -105,21 +105,37 @@ class DataStore:
         self.close()
 
     # -------------------------------------------------------------------------
-    # OHLCV Operations (TimescaleDB)
+    # Shared Postgres Write Helper
     # -------------------------------------------------------------------------
-    def insert_ohlcv(self, df: pd.DataFrame) -> int:
+    def _execute_chunked_pg_write(
+        self,
+        table: Table,
+        records: list[dict[str, Any]],
+        index_elements: list[str],
+        update_cols: list[str] | None,
+        chunk_size: int,
+    ) -> int:
         """
-        Insert OHLCV records into TimescaleDB in a single batched statement.
-        Uses ON CONFLICT (symbol, timestamp) DO NOTHING to deduplicate.
-        Normalises all timestamps to tz-aware UTC.
-
-        Args:
-            df: pandas DataFrame containing symbol, timestamp, open, high, low,
-                close, volume, and optional vwap columns.
-
-        Returns:
-            Number of rows actually inserted into the database.
+        Execute chunked PostgreSQL INSERT with ON CONFLICT DO NOTHING or DO UPDATE.
         """
+        total_rows = 0
+        with self._engine.begin() as conn:
+            for i in range(0, len(records), chunk_size):
+                chunk = records[i : i + chunk_size]
+                stmt = pg_insert(table).values(chunk)
+                if update_cols is not None:
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=index_elements,
+                        set_={col: getattr(stmt.excluded, col) for col in update_cols},
+                    )
+                else:
+                    stmt = stmt.on_conflict_do_nothing(index_elements=index_elements)
+                res = conn.execute(stmt)
+                total_rows += res.rowcount
+        return total_rows
+
+    def _write_ohlcv(self, df: pd.DataFrame, *, upsert: bool) -> int:
+        """Clean OHLCV DataFrame and write to TimescaleDB (insert or upsert)."""
         if df is None or df.empty:
             return 0
 
@@ -135,6 +151,10 @@ class DataStore:
         if "vwap" not in df_clean.columns:
             df_clean["vwap"] = None
 
+        if upsert:
+            # ON CONFLICT DO UPDATE rejects duplicate keys within a single INSERT batch
+            df_clean = df_clean.drop_duplicates(subset=["symbol", "timestamp"], keep="last")
+
         cols = ["symbol", "timestamp", "open", "high", "low", "close", "volume", "vwap"]
         records = df_clean[cols].to_dict(orient="records")
 
@@ -144,27 +164,57 @@ class DataStore:
                 if pd.isna(v):
                     r[k] = None
 
+        update_cols = ["open", "high", "low", "close", "volume", "vwap"] if upsert else None
         # Chunk to stay well under Postgres 65,535 bind parameter limit (8 cols * 5000 = 40,000)
-        chunk_size = 5000
-        total_inserted = 0
+        total_written = self._execute_chunked_pg_write(
+            table=self._ohlcv_table,
+            records=records,
+            index_elements=["symbol", "timestamp"],
+            update_cols=update_cols,
+            chunk_size=5000,
+        )
 
-        with self._engine.begin() as conn:
-            for i in range(0, len(records), chunk_size):
-                chunk = records[i : i + chunk_size]
-                stmt = (
-                    pg_insert(self._ohlcv_table)
-                    .values(chunk)
-                    .on_conflict_do_nothing(index_elements=["symbol", "timestamp"])
-                )
-                res = conn.execute(stmt)
-                total_inserted += res.rowcount
-
+        op_name = "upsert_ohlcv" if upsert else "insert_ohlcv"
         logger.info(
-            "insert_ohlcv: inserted %d new rows out of %d attempted",
-            total_inserted,
+            "%s: wrote %d rows out of %d attempted",
+            op_name,
+            total_written,
             len(records),
         )
-        return total_inserted
+        return total_written
+
+    # -------------------------------------------------------------------------
+    # OHLCV Operations (TimescaleDB)
+    # -------------------------------------------------------------------------
+    def insert_ohlcv(self, df: pd.DataFrame) -> int:
+        """
+        Insert OHLCV records into TimescaleDB in a single batched statement.
+        Uses ON CONFLICT (symbol, timestamp) DO NOTHING to deduplicate.
+        Normalises all timestamps to tz-aware UTC.
+
+        Args:
+            df: pandas DataFrame containing symbol, timestamp, open, high, low,
+                close, volume, and optional vwap columns.
+
+        Returns:
+            Number of rows actually inserted into the database.
+        """
+        return self._write_ohlcv(df, upsert=False)
+
+    def upsert_ohlcv(self, df: pd.DataFrame) -> int:
+        """
+        Upsert OHLCV records into TimescaleDB in batched statements.
+        Uses ON CONFLICT (symbol, timestamp) DO UPDATE for idempotent pipeline loads.
+        Normalises all timestamps to tz-aware UTC.
+
+        Args:
+            df: pandas DataFrame containing symbol, timestamp, open, high, low,
+                close, volume, and optional vwap columns.
+
+        Returns:
+            Number of rows upserted.
+        """
+        return self._write_ohlcv(df, upsert=True)
 
     def get_ohlcv(
         self,
@@ -265,6 +315,42 @@ class DataStore:
             return price
 
         return None
+
+    def set_price(
+        self,
+        symbol: str,
+        price: float | int | str,
+        ttl: int | None = None,
+    ) -> bool | None:
+        """
+        Cache latest price for a stock symbol in Redis (key: price:{SYMBOL}).
+
+        Args:
+            symbol: Stock symbol.
+            price: Latest close price.
+            ttl: Optional TTL in seconds (defaults to redis_cache PRICE_TTL_SECONDS).
+
+        Returns:
+            True on success, None if Redis is unreachable/errored.
+        """
+        return redis_cache.set_price(symbol, price, ttl=ttl)
+
+    def set_index_value(
+        self,
+        value: float | int | str,
+        ttl: int | None = None,
+    ) -> bool | None:
+        """
+        Cache NIFTY 50 index value in Redis (key: index:NIFTY50).
+
+        Args:
+            value: Index close value.
+            ttl: Optional TTL in seconds (defaults to redis_cache INDEX_TTL_SECONDS).
+
+        Returns:
+            True on success, None if Redis is unreachable/errored.
+        """
+        return redis_cache.set_index_value(value, ttl=ttl)
 
     # -------------------------------------------------------------------------
     # News Articles (MongoDB)
@@ -376,18 +462,8 @@ class DataStore:
         logger.info("upsert_fundamentals: upserted %d rows", inserted_count)
         return inserted_count
 
-    def insert_indicators(self, df: pd.DataFrame) -> int:
-        """
-        Insert technical indicator series into TimescaleDB.
-        Uses ON CONFLICT (symbol, timestamp) DO NOTHING.
-        Normalises timestamps to tz-aware UTC.
-
-        Args:
-            df: DataFrame containing symbol, timestamp, and indicator values.
-
-        Returns:
-            Number of rows actually inserted.
-        """
+    def _write_indicators(self, df: pd.DataFrame, *, upsert: bool) -> int:
+        """Clean technical indicators DataFrame and write to TimescaleDB (insert or upsert)."""
         if df is None or df.empty:
             return 0
 
@@ -400,9 +476,7 @@ class DataStore:
         df_clean["timestamp"] = pd.to_datetime(df_clean["timestamp"], utc=True)
         df_clean["symbol"] = df_clean["symbol"].astype(str).str.strip().str.upper()
 
-        indicator_cols = [
-            "symbol",
-            "timestamp",
+        value_cols = [
             "sma_20",
             "sma_50",
             "sma_200",
@@ -414,10 +488,15 @@ class DataStore:
             "bb_middle",
             "bb_lower",
         ]
+        indicator_cols = ["symbol", "timestamp", *value_cols]
 
         for col in indicator_cols:
             if col not in df_clean.columns:
                 df_clean[col] = None
+
+        if upsert:
+            # ON CONFLICT DO UPDATE rejects duplicate keys within a single INSERT batch
+            df_clean = df_clean.drop_duplicates(subset=["symbol", "timestamp"], keep="last")
 
         records = df_clean[indicator_cols].to_dict(orient="records")
         for r in records:
@@ -425,27 +504,52 @@ class DataStore:
                 if pd.isna(v):
                     r[k] = None
 
+        update_cols = value_cols if upsert else None
         # Chunk to stay under Postgres bind parameter limit (12 cols * 4000 = 48,000)
-        chunk_size = 4000
-        total_inserted = 0
+        total_written = self._execute_chunked_pg_write(
+            table=self._indicators_table,
+            records=records,
+            index_elements=["symbol", "timestamp"],
+            update_cols=update_cols,
+            chunk_size=4000,
+        )
 
-        with self._engine.begin() as conn:
-            for i in range(0, len(records), chunk_size):
-                chunk = records[i : i + chunk_size]
-                stmt = (
-                    pg_insert(self._indicators_table)
-                    .values(chunk)
-                    .on_conflict_do_nothing(index_elements=["symbol", "timestamp"])
-                )
-                res = conn.execute(stmt)
-                total_inserted += res.rowcount
-
+        op_name = "upsert_indicators" if upsert else "insert_indicators"
         logger.info(
-            "insert_indicators: inserted %d new rows out of %d attempted",
-            total_inserted,
+            "%s: wrote %d rows out of %d attempted",
+            op_name,
+            total_written,
             len(records),
         )
-        return total_inserted
+        return total_written
+
+    def insert_indicators(self, df: pd.DataFrame) -> int:
+        """
+        Insert technical indicator series into TimescaleDB.
+        Uses ON CONFLICT (symbol, timestamp) DO NOTHING.
+        Normalises timestamps to tz-aware UTC.
+
+        Args:
+            df: DataFrame containing symbol, timestamp, and indicator values.
+
+        Returns:
+            Number of rows actually inserted.
+        """
+        return self._write_indicators(df, upsert=False)
+
+    def upsert_indicators(self, df: pd.DataFrame) -> int:
+        """
+        Upsert technical indicator series into TimescaleDB.
+        Uses ON CONFLICT (symbol, timestamp) DO UPDATE for idempotent pipeline loads.
+        Normalises timestamps to tz-aware UTC.
+
+        Args:
+            df: DataFrame containing symbol, timestamp, and indicator values.
+
+        Returns:
+            Number of rows upserted.
+        """
+        return self._write_indicators(df, upsert=True)
 
     def check_connection(self) -> dict[str, Any]:
         """

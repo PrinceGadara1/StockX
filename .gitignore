@@ -42,3 +42,8 @@ data/staging/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/snapshots/.gitkeep
+
+# Phase 2 — NLP models and generated reports
+models/
+reports/*.png
+reports/*.json

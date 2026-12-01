@@ -279,3 +279,17 @@ def get_sqlalchemy_url() -> str:
         f"postgresql+psycopg2://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
         f"@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Step 2.1 — NLP & Sentiment Analysis
+# ---------------------------------------------------------------------------
+# Do not mkdir HF_CACHE_DIR on import so Airflow / non-ML processes never fail on read-only paths.
+HF_CACHE_DIR = Path(os.getenv("HF_CACHE_DIR", str(PROJECT_ROOT / "models" / "hf_cache")))
+FINBERT_MODEL = os.getenv("FINBERT_MODEL", "ProsusAI/finbert")
+NLP_BATCH_SIZE = int(os.getenv("NLP_BATCH_SIZE", "32"))
+NLP_MAX_LENGTH = int(os.getenv("NLP_MAX_LENGTH", "128"))
+NLP_DEVICE = os.getenv("NLP_DEVICE", "auto")
+SENTIMENT_HALF_LIFE_HOURS = float(os.getenv("SENTIMENT_HALF_LIFE_HOURS", "6"))
+SENTIMENT_LOOKBACK_HOURS = int(os.getenv("SENTIMENT_LOOKBACK_HOURS", "48"))
+SENTIMENT_AS_OF_TIME = os.getenv("SENTIMENT_AS_OF_TIME", "15:30")

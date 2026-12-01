@@ -235,6 +235,102 @@ def find_by_ticker(
     return list(cursor)
 
 
+def ensure_sentiment_objects(collection: Collection | None = None) -> int:
+    """
+    Normalize null (or missing) sentiment fields to {} so dotted updates succeed.
+
+    Idempotent: documents that already have a sentiment object are untouched.
+    """
+    if collection is None:
+        collection = get_collection()
+
+    # MongoDB rejects a dotted $set like "sentiment.vader" when the parent field
+    # is null, so null parents must be converted to {} first.
+    result = collection.update_many(
+        {"sentiment": None},
+        {"$set": {"sentiment": {}}},
+    )
+    logger.info("ensure_sentiment_objects: normalized %d articles", result.modified_count)
+    return result.modified_count
+
+
+def get_unscored(
+    model: str,
+    limit: int = 200,
+    collection: Collection | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Return articles missing sentiment.<model>, projecting url and headline.
+    """
+    model_key = model.strip()
+    if not model_key:
+        raise ValueError("model must be a non-empty string")
+    if limit <= 0:
+        return []
+
+    if collection is None:
+        collection = get_collection()
+
+    cursor = collection.find(
+        {f"sentiment.{model_key}": {"$exists": False}},
+        {"_id": 0, "url": 1, "headline": 1, "title": 1},
+    ).limit(limit)
+
+    articles: list[dict[str, Any]] = []
+    for doc in cursor:
+        url = doc.get("url")
+        if not url:
+            continue
+        # Support both CONTEXT.md's `headline` and legacy _map_article's `title`.
+        headline = doc.get("headline") or doc.get("title") or ""
+        articles.append({"url": url, "headline": headline})
+    return articles
+
+
+def set_sentiment_batch(
+    model: str,
+    scores_by_url: dict[str, dict[str, Any]],
+    collection: Collection | None = None,
+) -> int:
+    """
+    Bulk-update sentiment.<model> (with UTC scored_at) for a mapping of url -> payload.
+    """
+    model_key = model.strip()
+    if not model_key:
+        raise ValueError("model must be a non-empty string")
+    if not scores_by_url:
+        return 0
+
+    if collection is None:
+        collection = get_collection()
+
+    scored_at = datetime.now(timezone.utc)
+    operations: list[UpdateOne] = []
+    for url, payload in scores_by_url.items():
+        if not url:
+            continue
+        entry = dict(payload)
+        entry.setdefault("scored_at", scored_at)
+        operations.append(
+            UpdateOne(
+                {"url": url},
+                {"$set": {f"sentiment.{model_key}": entry}},
+            )
+        )
+
+    if not operations:
+        return 0
+
+    result = collection.bulk_write(operations, ordered=False)
+    logger.info(
+        "set_sentiment_batch(%s): updated %d of %d articles",
+        model_key,
+        result.modified_count,
+        len(operations),
+    )
+    return result.modified_count
+
+
 def check_connection() -> dict[str, Any]:
     """Check MongoDB connection and return server info and collections."""
     db = get_db()

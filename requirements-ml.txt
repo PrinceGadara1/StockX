@@ -1,0 +1,12 @@
+-r requirements.txt
+
+# Phase 2 — NLP & Sentiment Analysis (kept separate from Airflow image)
+# CPU-only PyTorch (install before this file on CPU machines to avoid pulling CUDA wheels):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
+transformers
+# vaderSentiment bundles its lexicon, so no NLTK download step is needed
+vaderSentiment
+scikit-learn
+scipy
+matplotlib

@@ -7,14 +7,16 @@ MongoDB (news articles), and Redis (price cache).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 import pandas as pd
 from sqlalchemy import (
     BigInteger,
     Column,
+    Date,
     DateTime,
+    Integer,
     MetaData,
     Numeric,
     String,
@@ -80,6 +82,17 @@ class DataStore:
             Column("bb_upper", Numeric),
             Column("bb_middle", Numeric),
             Column("bb_lower", Numeric),
+        )
+
+        self._daily_sentiment_table = Table(
+            "daily_sentiment",
+            self._metadata,
+            Column("symbol", String, primary_key=True),
+            Column("trade_date", Date, primary_key=True),
+            Column("finbert_score", Numeric),
+            Column("vader_score", Numeric),
+            Column("n_articles", Integer),
+            Column("computed_at", DateTime(timezone=True)),
         )
 
     def close(self) -> None:
@@ -550,6 +563,117 @@ class DataStore:
             Number of rows upserted.
         """
         return self._write_indicators(df, upsert=True)
+
+    def upsert_daily_sentiment(self, df: pd.DataFrame) -> int:
+        """
+        Upsert daily aggregated sentiment scores into TimescaleDB.
+        Uses ON CONFLICT (symbol, trade_date) DO UPDATE for idempotent pipeline loads.
+
+        Args:
+            df: DataFrame containing symbol, trade_date, finbert_score,
+                vader_score, n_articles, and optional computed_at columns.
+
+        Returns:
+            Number of rows upserted.
+        """
+        if df is None or df.empty:
+            return 0
+
+        required_cols = {"symbol", "trade_date", "n_articles"}
+        missing_cols = required_cols - set(df.columns)
+        if missing_cols:
+            raise ValueError(f"DataFrame missing required columns: {sorted(missing_cols)}")
+
+        df_clean = df.copy()
+        df_clean["symbol"] = df_clean["symbol"].astype(str).str.strip().str.upper()
+        df_clean["trade_date"] = pd.to_datetime(df_clean["trade_date"]).dt.date
+
+        for col in ("finbert_score", "vader_score"):
+            if col not in df_clean.columns:
+                df_clean[col] = None
+
+        if "computed_at" in df_clean.columns:
+            df_clean["computed_at"] = pd.to_datetime(df_clean["computed_at"], utc=True)
+        else:
+            df_clean["computed_at"] = datetime.now(timezone.utc)
+
+        df_clean = df_clean.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
+
+        cols = [
+            "symbol",
+            "trade_date",
+            "finbert_score",
+            "vader_score",
+            "n_articles",
+            "computed_at",
+        ]
+        records = df_clean[cols].to_dict(orient="records")
+        for r in records:
+            for k, v in r.items():
+                if pd.isna(v):
+                    r[k] = None
+            if r["n_articles"] is not None:
+                r["n_articles"] = int(r["n_articles"])
+
+        total_written = self._execute_chunked_pg_write(
+            table=self._daily_sentiment_table,
+            records=records,
+            index_elements=["symbol", "trade_date"],
+            update_cols=["finbert_score", "vader_score", "n_articles", "computed_at"],
+            chunk_size=5000,
+        )
+        logger.info(
+            "upsert_daily_sentiment: wrote %d rows out of %d attempted",
+            total_written,
+            len(records),
+        )
+        return total_written
+
+    def get_daily_sentiment(
+        self,
+        symbol: str,
+        start: str | date | None = None,
+        end: str | date | None = None,
+    ) -> pd.DataFrame:
+        """
+        Fetch daily_sentiment rows for a symbol from TimescaleDB ordered by trade_date.
+        """
+        clean_sym = symbol.strip().upper()
+        if clean_sym.endswith((".NS", ".BO")):
+            clean_sym = clean_sym[:-3]
+
+        cols = [
+            "symbol",
+            "trade_date",
+            "finbert_score",
+            "vader_score",
+            "n_articles",
+            "computed_at",
+        ]
+        if not clean_sym:
+            return pd.DataFrame(columns=cols)
+
+        query_parts = [
+            "SELECT symbol, trade_date, finbert_score, vader_score, n_articles, computed_at",
+            "FROM daily_sentiment",
+            "WHERE symbol = :symbol",
+        ]
+        params: dict[str, Any] = {"symbol": clean_sym}
+
+        if start is not None:
+            query_parts.append("AND trade_date >= :start")
+            params["start"] = pd.to_datetime(start).date()
+
+        if end is not None:
+            query_parts.append("AND trade_date <= :end")
+            params["end"] = pd.to_datetime(end).date()
+
+        query_parts.append("ORDER BY trade_date")
+        stmt = text(" ".join(query_parts))
+
+        with self._engine.connect() as conn:
+            df = pd.read_sql(stmt, conn, params=params)
+        return df
 
     def check_connection(self) -> dict[str, Any]:
         """

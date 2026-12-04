@@ -11,6 +11,8 @@ Also exposes database and pipeline sub-commands:
     python main.py run-pipeline      — execute all pipeline stages once (Step 1.4)
     python main.py start-scheduler   — run the cron scheduler in the foreground (Step 1.4)
     python main.py start-scheduler --once — run pipeline once then exit (Step 1.4)
+    python main.py score-news        — bulk-score unscored Mongo news articles (Step 2.1)
+    python main.py compute-sentiment — aggregate daily recency-weighted sentiment (Step 2.1)
 """
 
 import sys
@@ -131,12 +133,32 @@ def cmd_start_scheduler():
     start(run_once=run_once)
 
 
+def cmd_score_news():
+    """Step 2.1: bulk-score unscored MongoDB news articles with VADER and/or FinBERT."""
+    from src.nlp.score_news import main as score_news_main
+
+    logger.info("########## score-news: bulk sentiment scoring ##########")
+    score_news_main(sys.argv[2:], prog="python main.py score-news")
+    logger.info("########## score-news finished ##########")
+
+
+def cmd_compute_sentiment():
+    """Step 2.1: compute recency-weighted daily sentiment per symbol and upsert into TimescaleDB."""
+    from src.nlp.aggregate import main as aggregate_main
+
+    logger.info("########## compute-sentiment: daily sentiment aggregation ##########")
+    aggregate_main(sys.argv[2:], prog="python main.py compute-sentiment")
+    logger.info("########## compute-sentiment finished ##########")
+
+
 _COMMANDS = {
     "load-db":           cmd_load_db,
     "init-db":           cmd_init_db,
     "load-fundamentals": cmd_load_fundamentals,
     "run-pipeline":      cmd_run_pipeline,
     "start-scheduler":   cmd_start_scheduler,
+    "score-news":        cmd_score_news,
+    "compute-sentiment": cmd_compute_sentiment,
 }
 
 

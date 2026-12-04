@@ -64,8 +64,8 @@ SQLAlchemy (connection pool) is the Python interface to TimescaleDB. Alembic han
 ## Step 2.1 checklist
 - [x] 2.1-S0 setup + CONTEXT refresh
 - [x] 2.1-S1 VADER baseline -> Mongo
-- [ ] 2.1-S2 FinBERT scorer + batching benchmark
-- [ ] 2.1-S3 bulk scoring runner (python main.py score-news)
-- [ ] 2.1-S4 50-example labelling + VADER vs FinBERT evaluation
-- [ ] 2.1-S5 daily_sentiment migration + recency-weighted aggregation
-- [ ] 2.1-S6 sentiment vs price plot
+- [x] 2.1-S2 FinBERT scorer + batching benchmark
+- [x] 2.1-S3 bulk scoring runner (python main.py score-news)
+- [x] 2.1-S4 50-example labelling + VADER vs FinBERT evaluation
+- [x] 2.1-S5 daily_sentiment migration + recency-weighted aggregation
+- [x] 2.1-S6 sentiment vs price plot
